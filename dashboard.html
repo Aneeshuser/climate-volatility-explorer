@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Climate Volatility Explorer</title>
+
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://unpkg.com/topojson-client@3"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
+
+    <style>
+         :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --surface-hover: #334155;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent: #38bdf8;
+            --danger: #f43f5e;
+            --success: #22c55e;
+            --grid-line: #334155;
+        }
+        
+        body {
+            margin: 0;
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text-primary);
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+        /* Sidebar */
+        
+        aside {
+            width: 320px;
+            background: var(--surface);
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            border-right: 1px solid var(--grid-line);
+            overflow-y: auto;
+            z-index: 10;
+        }
+        
+        h1 {
+            margin: 0;
+            font-size: 1.4rem;
+            font-weight: 800;
+        }
+        
+        .subtitle {
+            color: var(--text-secondary);
+            font-size: 0.85rem;
+            margin-top: 4px;
+        }
+        
+        .control-group {
+            background: rgba(0, 0, 0, 0.2);
+            padding: 16px;
+            border-radius: 12px;
+            border: 1px solid var(--grid-line);
+        }
+        
+        label {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+        }
+        
+        input,
+        select,
+        button {
+            width: 100%;
+            padding: 10px 12px;
+            background: var(--bg);
+            border: 1px solid var(--grid-line);
+            color: var(--text-primary);
+            border-radius: 8px;
+            margin-bottom: 12px;
+            font-size: 0.9rem;
+            outline: none;
+        }
+        
+        button {
+            background: var(--accent);
+            color: #0f172a;
+            font-weight: 700;
+            border: none;
+            cursor: pointer;
+            transition: 0.2s;
+            margin-bottom: 0;
+        }
+        
+        button:hover {
+            opacity: 0.9;
+            transform: translateY(-1px);
+        }
+        
+        button:disabled {
+            opacity: 0.5;
+            cursor: wait;
+        }
+        /* Main Content */
+        
+        main {
+            flex: 1;
+            padding: 24px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+        
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+        }
+        
+        .card {
+            background: var(--surface);
+            border-radius: 16px;
+            padding: 20px;
+            border: 1px solid var(--grid-line);
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+        
+        .kpi-title {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            margin-bottom: 8px;
+        }
+        
+        .kpi-value {
+            font-size: 1.8rem;
+            font-weight: 800;
+        }
+        
+        .kpi-sub {
+            font-size: 0.8rem;
+            margin-top: 4px;
+            color: var(--text-secondary);
+        }
+        
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            grid-template-rows: 350px 300px;
+            gap: 24px;
+            flex: 1;
+        }
+        
+        @media (max-width: 1000px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto;
+            }
+            aside {
+                width: 100%;
+                height: auto;
+                border-right: none;
+                border-bottom: 1px solid var(--grid-line);
+            }
+            body {
+                flex-direction: column;
+                overflow: auto;
+            }
+        }
+        
+        .chart-header {
+            margin: 0 0 16px 0;
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+        
+        .chart-area {
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-height: 250px;
+        }
+        /* Tooltip */
+        
+        #tooltip {
+            position: absolute;
+            background: rgba(15, 23, 42, 0.95);
+            border: 1px solid var(--grid-line);
+            padding: 8px 12px;
+            border-radius: 6px;
+            pointer-events: none;
+            font-size: 0.8rem;
+            opacity: 0;
+            transition: opacity 0.1s;
+            z-index: 1000;
+        }
+    </style>
+</head>
+
+<body>
+
+    <aside>
+        <div>
+            <h1>Climate Explorer</h1>
+            <div class="subtitle">SDG 13 Data Visualization</div>
+        </div>
+
+        <div class="control-group">
+            <label>1. Upload Data</label>
+            <input type="file" id="fileInput" accept=".csv,.xlsx">
+            <button id="btnDemo" style="background: var(--surface-hover); color: var(--text-primary)">⚡ Load Demo Data</button>
+        </div>
+
+        <div class="control-group">
+            <label>2. Map Columns</label>
+            <select id="selDate"><option value="">Select Date Column...</option></select>
+            <select id="selCountry"><option value="">Select Country Column...</option></select>
+            <select id="selTemp"><option value="">Select Temp Column...</option></select>
+            <button id="btnViz">Update Dashboard</button>
+        </div>
+
+        <div class="control-group">
+            <label>Time Filter: <span id="yearVal">All History</span></label>
+            <input type="range" id="yearSlider" disabled>
+        </div>
+    </aside>
+
+    <main>
+        <div class="kpi-grid">
+            <div class="card">
+                <div class="kpi-title">Global Avg Anomaly</div>
+                <div class="kpi-value" id="kpiTemp">--</div>
+                <div class="kpi-sub" id="kpiTempTrend">--</div>
+            </div>
+            <div class="card">
+                <div class="kpi-title">Volatility (Std Dev)</div>
+                <div class="kpi-value" id="kpiVol">--</div>
+                <div class="kpi-sub">Climate Stability Index</div>
+            </div>
+            <div class="card">
+                <div class="kpi-title">Peak Warming Year</div>
+                <div class="kpi-value" id="kpiPeak">--</div>
+                <div class="kpi-sub">Highest Recorded Avg</div>
+            </div>
+            <div class="card">
+                <div class="kpi-title">High Risk Regions</div>
+                <div class="kpi-value" id="kpiRiskCount">--</div>
+                <div class="kpi-sub">Unstable Climates (>1.5σ)</div>
+            </div>
+        </div>
+
+        <div class="dashboard-grid">
+            <div class="card">
+                <div class="chart-header">Global Temperature Trend</div>
+                <div id="chartTrend" class="chart-area"></div>
+            </div>
+            <div class="card">
+                <div class="chart-header">Warming Stripes</div>
+                <div id="chartStripes" class="chart-area"></div>
+            </div>
+            <div class="card">
+                <div class="chart-header">Geospatial Risk Map</div>
+                <div id="chartMap" class="chart-area"></div>
+            </div>
+            <div class="card">
+                <div class="chart-header">Volatility vs. Magnitude</div>
+                <div id="chartScatter" class="chart-area"></div>
+            </div>
+        </div>
+    </main>
+
+    <div id="tooltip"></div>
+
+    <script>
+        // --- State Management ---
+        const state = {
+            raw: [],
+            data: [],
+            world: null,
+            range: [1900, 2024]
+        };
+
+        // --- UI Elements ---
+        const els = {
+            file: document.getElementById('fileInput'),
+            demo: document.getElementById('btnDemo'),
+            build: document.getElementById('btnViz'),
+            slider: document.getElementById('yearSlider'),
+            yrDisplay: document.getElementById('yearVal'),
+            sels: {
+                date: document.getElementById('selDate'),
+                country: document.getElementById('selCountry'),
+                temp: document.getElementById('selTemp')
+            }
+        };
+
+        // --- 1. Load Demo Data ---
+        els.demo.onclick = () => {
+            const countries = ['USA', 'China', 'India', 'Brazil', 'Russia', 'Australia', 'Canada', 'Germany', 'Japan', 'UK'];
+            const data = [];
+            for (let y = 1900; y <= 2024; y++) {
+                const trend = (y - 1900) * 0.02;
+                countries.forEach(c => {
+                    data.push({
+                        Year: y,
+                        Country: c,
+                        Temp: 14 + trend + (Math.random() - 0.5) * 2
+                    });
+                });
+            }
+            // Fill dropdowns with dummy keys
+            ['Year', 'Country', 'Temp'].forEach(k => {
+                [els.sels.date, els.sels.country, els.sels.temp].forEach(s => {
+                    s.innerHTML += `<option>${k}</option>`;
+                });
+            });
+            // Auto-select
+            els.sels.date.value = 'Year';
+            els.sels.country.value = 'Country';
+            els.sels.temp.value = 'Temp';
+
+            processData(data, 'Year', 'Country', 'Temp');
+        };
+
+        // --- 2. Handle File Upload ---
+        els.file.onchange = async(e) => {
+            const f = e.target.files[0];
+            if (!f) return;
+
+            // Show loading state
+            els.build.innerText = "Parsing File...";
+            els.build.disabled = true;
+
+            const ab = await f.arrayBuffer();
+            const wb = XLSX.read(ab, {
+                type: 'array'
+            });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const data = XLSX.utils.sheet_to_json(ws); // Auto-parses headers
+
+            if (data.length === 0) {
+                alert("File appears empty!");
+                return;
+            }
+
+            const keys = Object.keys(data[0]);
+            [els.sels.date, els.sels.country, els.sels.temp].forEach(s => {
+                s.innerHTML = '<option value="">Select Column</option>';
+                keys.forEach(k => s.innerHTML += `<option>${k}</option>`);
+            });
+
+            state.raw = data;
+
+            // Restore button
+            els.build.innerText = "Update Dashboard";
+            els.build.disabled = false;
+        };
+
+        // --- 3. Build Dashboard ---
+        els.build.onclick = () => {
+            const kDate = els.sels.date.value;
+            const kCountry = els.sels.country.value;
+            const kTemp = els.sels.temp.value;
+
+            if (!state.raw.length || !kDate || !kCountry || !kTemp) {
+                alert("Please load a file and select all 3 columns.");
+                return;
+            }
+            processData(state.raw, kDate, kCountry, kTemp);
+        };
+
+        // --- 4. Process Data ---
+        function processData(rawData, kDate, kCountry, kTemp) {
+            // Parse and Clean
+            state.data = rawData.map(d => {
+                // Handle various date formats (ISO string, Year number, Excel serial)
+                let year;
+                const val = d[kDate];
+                if (val instanceof Date) year = val.getFullYear();
+                else if (typeof val === 'number') year = val > 3000 ? new Date((val - 25569) * 86400 * 1000).getFullYear() : Math.floor(val); // Excel serial check
+                else year = new Date(val).getFullYear();
+
+                return {
+                    year: year,
+                    country: d[kCountry],
+                    temp: +d[kTemp] // Force number
+                };
+            }).filter(d => !isNaN(d.temp) && !isNaN(d.year) && d.year > 1700 && d.year < 2100);
+
+            // Setup Slider
+            const years = d3.extent(state.data, d => d.year);
+            state.range = years;
+            els.slider.min = years[0];
+            els.slider.max = years[1];
+            els.slider.value = years[1];
+            els.slider.disabled = false;
+            els.yrDisplay.innerText = "All History";
+
+            updateCharts(null);
+        }
+
+        // --- 5. Filtering ---
+        els.slider.oninput = (e) => {
+            const yr = +e.target.value;
+            const isAll = yr === state.range[1];
+            els.yrDisplay.innerText = isAll ? 'All History' : yr;
+            updateCharts(isAll ? null : yr);
+        };
+
+        function updateCharts(filterYear) {
+            // Aggregates
+            const dataset = filterYear ? state.data.filter(d => d.year === filterYear) : state.data;
+
+            // Global Trend Data (always shows full history for context)
+            const globalTrend = d3.rollups(state.data, v => d3.mean(v, d => d.temp), d => d.year)
+                .map(([year, temp]) => ({
+                    year,
+                    temp
+                }))
+                .sort((a, b) => a.year - b.year);
+
+            // Country Stats (based on filter)
+            const countryStats = d3.rollups(dataset, v => ({
+                avg: d3.mean(v, d => d.temp),
+                dev: d3.deviation(v, d => d.temp) || 0
+            }), d => d.country).map(([country, s]) => ({
+                country,
+                ...s
+            }));
+
+            updateKPIs(dataset, globalTrend);
+            drawTrend(globalTrend); // Keep full trend visible
+            drawStripes(globalTrend);
+            drawScatter(countryStats);
+            drawMap(countryStats);
+        }
+
+        function updateKPIs(curr, global) {
+            const avg = d3.mean(curr, d => d.temp);
+            const vol = d3.mean(d3.rollups(curr, v => d3.deviation(v, d => d.temp) || 0, d => d.country), d => d[1]);
+
+            // Calculate Trend
+            const first = global[0].temp;
+            const last = global[global.length - 1].temp;
+            const trend = last - first;
+
+            d3.select('#kpiTemp').text(avg ? avg.toFixed(2) + "°C" : "--");
+            d3.select('#kpiTempTrend').html(`<span style="color:${trend>0?'var(--danger)':'var(--success)'}">${trend>0?'▲':'▼'} ${Math.abs(trend).toFixed(1)}°C change</span>`);
+            d3.select('#kpiVol').text(vol ? vol.toFixed(2) : "--");
+
+            const peak = global.reduce((a, b) => a.temp > b.temp ? a : b);
+            d3.select('#kpiPeak').text(peak.year);
+
+            const risky = countryStats = d3.rollups(state.data, v => d3.deviation(v, d => d.temp), d => d.country)
+                .filter(d => d[1] > 1.5).length;
+            d3.select('#kpiRiskCount').text(risky);
+        }
+
+        // --- Charting Functions ---
+
+        function drawTrend(data) {
+            const div = document.getElementById('chartTrend');
+            div.innerHTML = '';
+            const {
+                width,
+                height
+            } = div.getBoundingClientRect();
+            const margin = {
+                top: 10,
+                right: 10,
+                bottom: 20,
+                left: 30
+            };
+
+            const svg = d3.select(div).append('svg').attr('width', width).attr('height', height);
+            const x = d3.scaleLinear().domain(d3.extent(data, d => d.year)).range([margin.left, width - margin.right]);
+            const y = d3.scaleLinear().domain(d3.extent(data, d => d.temp)).nice().range([height - margin.bottom, margin.top]);
+
+            // Gradient Area
+            const grad = svg.append("defs").append("linearGradient").attr("id", "trendGrad").attr("x1", "0").attr("y1", "0").attr("x2", "0").attr("y2", "1");
+            grad.append("stop").attr("offset", "0%").style("stop-color", "var(--danger)").style("stop-opacity", 0.5);
+            grad.append("stop").attr("offset", "100%").style("stop-color", "var(--bg)").style("stop-opacity", 0);
+
+            svg.append("path").datum(data)
+                .attr("fill", "url(#trendGrad)").attr("d", d3.area().x(d => x(d.year)).y0(height - margin.bottom).y1(d => y(d.temp)));
+
+            svg.append("path").datum(data)
+                .attr("fill", "none").attr("stroke", "var(--accent)").attr("stroke-width", 2)
+                .attr("d", d3.line().x(d => x(d.year)).y(d => y(d.temp)));
+
+            svg.append("g").attr("transform", `translate(0,${height-margin.bottom})`).call(d3.axisBottom(x).ticks(5).tickFormat(d3.format("d")));
+            svg.append("g").attr("transform", `translate(${margin.left},0)`).call(d3.axisLeft(y).ticks(5));
+        }
+
+        function drawStripes(data) {
+            const div = document.getElementById('chartStripes');
+            div.innerHTML = '';
+            const {
+                width,
+                height
+            } = div.getBoundingClientRect();
+            const svg = d3.select(div).append('svg').attr('width', width).attr('height', height);
+
+            const x = d3.scaleBand().domain(data.map(d => d.year)).range([0, width]);
+            const color = d3.scaleSequential(d3.interpolateRdBu).domain([d3.max(data, d => d.temp), d3.min(data, d => d.temp)]);
+            const tooltip = d3.select('#tooltip');
+
+            svg.selectAll("rect").data(data).join("rect")
+                .attr("x", d => x(d.year))
+                .attr("y", 0).attr("width", Math.max(1, x.bandwidth())).attr("height", height)
+                .attr("fill", d => color(d.temp))
+                .on("mouseover", (e, d) => {
+                    tooltip.style("opacity", 1).html(`${d.year}: ${d.temp.toFixed(2)}°C`)
+                        .style("left", (e.pageX + 10) + "px").style("top", (e.pageY - 20) + "px");
+                })
+                .on("mouseout", () => tooltip.style("opacity", 0));
+        }
+
+        function drawScatter(data) {
+            const div = document.getElementById('chartScatter');
+            div.innerHTML = '';
+            const {
+                width,
+                height
+            } = div.getBoundingClientRect();
+            const margin = {
+                top: 10,
+                right: 10,
+                bottom: 20,
+                left: 30
+            };
+
+            const svg = d3.select(div).append('svg').attr('width', width).attr('height', height);
+            const x = d3.scaleLinear().domain(d3.extent(data, d => d.avg)).nice().range([margin.left, width - margin.right]);
+            const y = d3.scaleLinear().domain(d3.extent(data, d => d.dev)).nice().range([height - margin.bottom, margin.top]);
+
+            svg.selectAll("circle").data(data).join("circle")
+                .attr("cx", d => x(d.avg)).attr("cy", d => y(d.dev)).attr("r", 4)
+                .attr("fill", d => d.dev > 1.5 ? "var(--danger)" : "var(--success)").attr("opacity", 0.6)
+                .on("mouseover", (e, d) => {
+                    d3.select('#tooltip').style("opacity", 1).html(`<b>${d.country}</b><br>Temp: ${d.avg.toFixed(1)}<br>Vol: ${d.dev.toFixed(2)}`)
+                        .style("left", (e.pageX + 10) + "px").style("top", (e.pageY - 20) + "px");
+                })
+                .on("mouseout", () => d3.select('#tooltip').style("opacity", 0));
+
+            svg.append("g").attr("transform", `translate(0,${height-margin.bottom})`).call(d3.axisBottom(x).ticks(5));
+            svg.append("g").attr("transform", `translate(${margin.left},0)`).call(d3.axisLeft(y).ticks(5));
+        }
+
+        async function drawMap(data) {
+            const div = document.getElementById('chartMap');
+            div.innerHTML = '';
+            const {
+                width,
+                height
+            } = div.getBoundingClientRect();
+
+            if (!state.world) state.world = await d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
+
+            const svg = d3.select(div).append('svg').attr('width', width).attr('height', height);
+            const projection = d3.geoNaturalEarth1().fitSize([width, height], topojson.feature(state.world, state.world.objects.countries));
+            const path = d3.geoPath(projection);
+            const color = d3.scaleSequential(d3.interpolateInferno).domain(d3.extent(data, d => d.avg));
+
+            svg.selectAll("path").data(topojson.feature(state.world, state.world.objects.countries).features).join("path")
+                .attr("d", path).attr("fill", d => {
+                    const m = data.find(c => c.country === d.properties.name);
+                    return m ? color(m.avg) : '#334155';
+                })
+                .on("mouseover", (e, d) => {
+                    const m = data.find(c => c.country === d.properties.name);
+                    d3.select('#tooltip').style("opacity", 1).html(m ? `<b>${d.properties.name}</b>: ${m.avg.toFixed(1)}°C` : d.properties.name)
+                        .style("left", (e.pageX + 10) + "px").style("top", (e.pageY - 20) + "px");
+                })
+                .on("mouseout", () => d3.select('#tooltip').style("opacity", 0));
+        }
+
+        window.onresize = () => {
+            if (state.data.length) updateCharts(null);
+        };
+    </script>
+</body>
+
+</html>
